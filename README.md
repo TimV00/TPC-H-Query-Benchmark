@@ -11,15 +11,18 @@ TPC-H-Query-Benchmark/
 ├── data/                 # Generated databases (tpch_sf1.duckdb, tpch_sf1.sqlite, ...)
 ├── queries/
 │   ├── q1.sql ... q22.sql    # TPC-H queries, SQLite dialect
-│   └── duckdb/
-│       └── q1.sql ... q22.sql  # Same queries, DuckDB dialect
+│   ├── duckdb/
+│   │   └── q1.sql ... q22.sql  # Same queries, DuckDB dialect
+│   ├── claude/           # Claude rewrites (qN.sql + duckdb/qN.sql)
+│   └── chatgpt/          # ChatGPT rewrites (same layout)
 ├── results/              # Benchmark CSVs and query plans (created by the scripts)
 └── scripts/
     ├── common.py             # Shared paths, scale factors and helpers
     ├── generate_tcph_db.py   # Generate TPC-H data into DuckDB
     ├── export_db_to_sqlite.py# Copy each DuckDB database to SQLite
     ├── verify_data.py        # Check row counts match between engines
-    ├── benchmark.py          # Time a query on both engines
+    ├── benchmark.py          # Time queries on both engines
+    ├── summarize_results.py  # Table of all results
     └── explain_query.py      # Save execution plans for a query
 ```
 
@@ -82,13 +85,28 @@ file from `data/` and run the step again.
 python scripts/benchmark.py
 ```
 
-You'll be asked which query to run (enter `1`–`22`, or `q6` style). The query
-is run on SQLite and DuckDB at SF1 and SF10: one warm-up run, then 5 timed
-runs. Results are saved to `results/q<N>_baseline.csv` with the median, minimum
-and maximum time for each engine and scale factor.
+Prompts for:
+- **Query sets:** `baseline`, `claude`, `chatgpt`, or Enter for all
+- **Queries:** `6`, `1,3,5`, `1 3 5`, `odd`, `even` or `all`
+
+Each query runs on both engines at SF1 and SF10 (1 warm-up + 5 timed runs).
+Results go to `results/q<N>_<set>.csv`; rerunning the same query and set
+overwrites its file. Any run over `TIMEOUT` (top of `benchmark.py`, in seconds)
+is stopped and recorded as `timeout`; errors are recorded as `error`.
+`result_hash` matches when two runs return the same data, so use it to check
+that a rewrite gives the same answer as the baseline.
 
 DuckDB is limited to a single thread (`SET threads = 1`) so that it is compared
 fairly with single-threaded SQLite.
+
+## Summarizing results
+
+```
+python scripts/summarize_results.py
+```
+
+Prints a table (query, set, engine, SF, success, min/max/avg time) and saves it
+to `results/summary.txt` and `results/summary.csv`.
 
 ## Viewing execution plans
 
