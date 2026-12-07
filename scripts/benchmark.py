@@ -10,11 +10,12 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from common import (
     SCALES, ENGINES, RESULTS_DIR,
-    db_path, load_query, prompt_query_numbers,
+    db_path, load_query, query_path, available_queries,
+    prompt_query_sets, prompt_query_numbers,
 )
 
 RUNS = 5
-TIMEOUT = 1200  # seconds allowed for any single execution (warm-up or timed run)
+TIMEOUT = 900  # seconds allowed for any single execution (warm-up or timed run)
 
 
 def _normalize(value):
@@ -73,18 +74,24 @@ def connect(engine, path):
     return con
 
 
-def benchmark_one(query_num, sf, engine):
-    """Benchmark one query/scale/engine; never raises (except Ctrl+C)."""
+def benchmark_one(query_num, sf, engine, query_set="baseline"):
+    """Benchmark one query/set/scale/engine; never raises (except Ctrl+C)."""
     row = {
         "engine": engine, "scale": sf, "query": f"Q{query_num}",
+        "query_set": query_set,
         "status": "ok", "error": "",
-        "median_seconds": None, "min_seconds": None,
+        "mean_seconds": None, "median_seconds": None, "min_seconds": None,
         "max_seconds": None, "row_count": None, "result_hash": "",
     }
     con = None
 
+    if not query_path(query_num, engine, query_set).exists():
+        row.update(status="missing", error=f"no {engine} version in {query_set}")
+        print(f"  SKIPPED: no {engine} version of Q{query_num} in {query_set}")
+        return row
+
     try:
-        query = load_query(query_num, engine)
+        query = load_query(query_num, engine, query_set)
         con = connect(engine, db_path(sf, engine))
 
         run_with_timeout(con, query, TIMEOUT)  # warm-up
@@ -106,6 +113,7 @@ def benchmark_one(query_num, sf, engine):
 
         row_count, result_hash = summarize(reference_result)
         row.update(
+            mean_seconds=statistics.mean(times),
             median_seconds=statistics.median(times),
             min_seconds=min(times),
             max_seconds=max(times),
@@ -128,19 +136,27 @@ def benchmark_one(query_num, sf, engine):
 
 RESULTS_DIR.mkdir(exist_ok=True)
 
-for query_num in prompt_query_numbers("benchmark"):
-    results = []
+query_sets = prompt_query_sets()
+set_queries = {s: available_queries(s) for s in query_sets}
+all_queries = sorted(set().union(*set_queries.values()))
 
-    for sf in SCALES:
-        for engine in ENGINES:
-            print(f"\nTesting Q{query_num} on {engine} SF{sf}")
-            results.append(benchmark_one(query_num, sf, engine))
+for query_num in prompt_query_numbers("benchmark", all_queries):
+    for query_set in query_sets:
+        if query_num not in set_queries[query_set]:
+            print(f"\nQ{query_num}: no {query_set} version, skipping")
+            continue
 
-    output_file = RESULTS_DIR / f"q{query_num}_baseline.csv"
-    with open(output_file, "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=results[0].keys())
-        writer.writeheader()
-        writer.writerows(results)
-    print(f"\nQ{query_num} done. Results saved to {output_file}")
+        results = []
+        for sf in SCALES:
+            for engine in ENGINES:
+                print(f"\nTesting Q{query_num} ({query_set}) on {engine} SF{sf}")
+                results.append(benchmark_one(query_num, sf, engine, query_set))
+
+        output_file = RESULTS_DIR / f"q{query_num}_{query_set}.csv"
+        with open(output_file, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=results[0].keys())
+            writer.writeheader()
+            writer.writerows(results)
+        print(f"\nQ{query_num} ({query_set}) done. Results saved to {output_file}")
 
 print("\nBenchmark complete.")
